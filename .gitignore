@@ -1,0 +1,65 @@
+# ==============================================================================
+# WxMemSync .gitignore — 严格保护隐私、密钥、本地数据库与媒体文件
+# ==============================================================================
+
+# 1. 微信密钥与本机配置（最高优先级）
+wx4_keys.json
+wx4_img_key.txt
+local_bootstrap.json
+local_secrets.json
+*.key
+*.pem
+*.env
+.env
+.env.*
+watermarks.json
+event_cursors.json
+sync_state.json
+media_pending.jsonl
+
+# 2. 本地数据库、日志、缓存、运行时与构建产物
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+decrypted/
+logs/
+*.log
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+runtime/
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+*.exe
+
+# 3. 真实聊天记录、事件流、媒体文件及测试隐私数据
+_wechat_events/
+_media/
+*.jsonl
+*.dat
+*.silk
+*.mp4
+*.wav
+*.mp3
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.gif
+*.wxgf
+test_private/
+exports/
+*.tmp
+
+# 4. 编辑器与系统临时文件
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
