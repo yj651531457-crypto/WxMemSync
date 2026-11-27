@@ -106,7 +106,7 @@ class WxMemSyncTrayApp:
 
     def _toggle_autostart(self, _icon=None, _item=None) -> None:
         cur = is_autostart_enabled()
-        set_autostart(not cur, self.bootstrap_path)
+        set_autostart(not cur, self.bootstrap_path, portable_dir=self.portable_dir)
 
     def _quit(self, icon, _item=None) -> None:
         self.scheduler.stop()

@@ -148,6 +148,7 @@ def launch_elevated_key_refresh(bootstrap_path: str, owner_wxid: str = "") -> bo
     if sys.platform != "win32":
         return False
     args = [
+        "-I",
         "-m",
         "wxmemsync.service.key_helper",
         "--bootstrap",

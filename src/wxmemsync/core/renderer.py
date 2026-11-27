@@ -107,10 +107,12 @@ def _render_month_markdown(
         if m.get("file_content") is not None:
             fname = m.get("file_name") or "file"
             ext = os.path.splitext(fname)[1].lstrip(".").lower() or "text"
+            fc_body = m["file_content"].rstrip("\n")
+            fence = "~~~~" if "```" in fc_body else "```"
             lines.append("")
-            lines.append(f"```{ext}")
-            lines.append(m["file_content"].rstrip("\n"))
-            lines.append("```")
+            lines.append(f"{fence}{ext}")
+            lines.append(fc_body)
+            lines.append(fence)
 
         if tier == "primary" and m.get("msg_type") in (3, 43, 62):
             try:
@@ -295,8 +297,9 @@ class MarkdownRenderer:
                     else "-"
                 )
                 if link:
+                    safe_label = str(r["display_name"]).replace("|", "｜").replace("]", "）")
                     lines.append(
-                        f"- [{r['display_name']}]({link}.md) (`{r['msg_count']}` 条, 最近 `{last_dt}`, 共 {len(months)} 个月)"
+                        f"- [[{link}|{safe_label}]] (`{r['msg_count']}` 条, 最近 `{last_dt}`, 共 {len(months)} 个月)"
                     )
                 else:
                     lines.append(f"- {r['display_name']} (`{r['msg_count']}` 条)")

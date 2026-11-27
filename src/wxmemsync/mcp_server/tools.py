@@ -105,8 +105,9 @@ class MemoryToolkit:
         limit: int = 20,
     ) -> dict:
         cfg, _owner, db_path = _resolve_context(self.bootstrap_path)
+        capped = min(max(int(limit or 20), 1), 100)
         with ArchiveDB(db_path) as db:
-            rows = db.list_sessions(query=query, tier=tier, limit=limit)
+            rows = db.list_sessions(query=query, tier=tier, limit=capped)
         items = []
         for r in rows:
             sub = "重要群聊" if (r["tier"] == "primary" and r["is_group"]) else (

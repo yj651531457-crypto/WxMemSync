@@ -9,15 +9,22 @@ RUN_SUBKEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 APP_VALUE_NAME = "WxMemSync"
 
 
-def build_autostart_command(bootstrap_path: str, pythonw_exe: str | None = None) -> str:
-    """Build silent pythonw command line for HKCU Run."""
+def build_autostart_command(
+    bootstrap_path: str,
+    pythonw_exe: str | None = None,
+    portable_dir: str | None = None,
+) -> str:
+    """Build silent isolated pythonw command line for HKCU Run."""
     exe = pythonw_exe or sys.executable
     if exe.lower().endswith("python.exe"):
         cand = exe[:-len("python.exe")] + "pythonw.exe"
         if os.path.isfile(cand):
             exe = cand
     boot = os.path.abspath(bootstrap_path)
-    return f'"{exe}" -m wxmemsync.service.tray --bootstrap "{boot}"'
+    cmd = f'"{exe}" -I -m wxmemsync.service.tray --init --bootstrap "{boot}"'
+    if portable_dir:
+        cmd += f' --portable-dir "{os.path.abspath(portable_dir)}"'
+    return cmd
 
 
 def is_autostart_enabled(
@@ -41,12 +48,15 @@ def set_autostart(
     value_name: str = APP_VALUE_NAME,
     subkey: str = RUN_SUBKEY,
     pythonw_exe: str | None = None,
+    portable_dir: str | None = None,
 ) -> bool:
     if sys.platform != "win32":
         return False
     import winreg
     if enabled:
-        cmd = build_autostart_command(bootstrap_path, pythonw_exe=pythonw_exe)
+        cmd = build_autostart_command(
+            bootstrap_path, pythonw_exe=pythonw_exe, portable_dir=portable_dir
+        )
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, subkey) as k:
             winreg.SetValueEx(k, value_name, 0, winreg.REG_SZ, cmd)
         return True

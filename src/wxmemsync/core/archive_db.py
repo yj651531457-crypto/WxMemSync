@@ -605,7 +605,7 @@ class ArchiveDB:
             like = f"%{_escape_like(query)}%"
             params.extend([like, like])
         sql += " ORDER BY last_msg_time DESC LIMIT ?"
-        params.append(min(int(limit or 20), 100))
+        params.append(min(max(int(limit or 20), 1), 5000))
         return [dict(r) for r in self.conn.execute(sql, params).fetchall()]
 
     def search_messages(

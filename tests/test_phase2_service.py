@@ -226,3 +226,79 @@ def test_web_console_csrf_rules_orphans_and_scheduler(tmp_path, monkeypatch):
     finally:
         console.stop()
         sched.stop()
+
+
+def test_web_ui_css_pagination_reconcile_and_ignore_list(tmp_path, monkeypatch):
+    """Regression: visible tab text, >100 sessions, immediate DB reconcile, ignore protections."""
+    priv = tmp_path / "priv"
+    sync = tmp_path / "vault"
+    priv.mkdir()
+    sync.mkdir()
+    boot = tmp_path / "local_bootstrap.json"
+    cfg = BootstrapConfig.load_or_init(str(boot), str(priv), str(sync))
+    owner = "wxid_owner"
+    VaultMeta.init_or_verify(cfg.events_root(), owner, cfg.device_id)
+    rules = SharedRules()
+    rules.save(cfg.events_root())
+
+    acc_priv = cfg.private_account_dir(owner)
+    os.makedirs(acc_priv, exist_ok=True)
+    evs = []
+    for i in range(150):
+        sw = f"g{i:03d}@chatroom"
+        evs.append({
+            "v": 2, "ev": "session_meta", "device_id": cfg.device_id,
+            "session_wxid": sw, "display_name": f"群{i:03d}<&'>",
+            "proposed_stable_dir": f"群{i:03d}", "is_group": 1, "observed_at": 1000 + i,
+        })
+        evs.append({
+            "v": 2, "ev": "msg", "device_id": cfg.device_id,
+            "session_wxid": sw, "msg_uid": f"svr:{i+1}", "server_id": i + 1,
+            "create_time": 1795852800 + i, "msg_type": 1, "kind": "text", "text": "msg",
+        })
+    with ArchiveDB(os.path.join(acc_priv, "archive.db")) as db:
+        db.ingest_events(evs, rules, owner)
+
+    monkeypatch.setattr("wxmemsync.wx4.paths.find_account", lambda wxid=None: None)
+    console = LocalWebConsole(str(boot))
+    url = console.start()
+    base = url.split("/?")[0]
+    try:
+        with urllib.request.urlopen(f"{base}/") as r:
+            html = r.read().decode("utf-8")
+            assert "color:var(--text)" in html
+            assert "justify-self:start" in html
+            assert "escHtml" in html
+
+        with urllib.request.urlopen(f"{base}/api/state") as r:
+            st = json.loads(r.read().decode("utf-8"))
+            assert len(st["sessions"]) == 150
+
+        def post(path, payload):
+            req = urllib.request.Request(
+                f"{base}{path}",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json", "X-CSRF-Token": console.csrf_token},
+                method="POST",
+            )
+            with urllib.request.urlopen(req) as r:
+                return json.loads(r.read().decode("utf-8"))
+
+        # Tier change immediately reconciles into archive.db without waiting for scheduler
+        post("/api/rules/session", {"session_wxid": "g000@chatroom", "tier": "primary"})
+        with urllib.request.urlopen(f"{base}/api/state") as r:
+            st2 = json.loads(r.read().decode("utf-8"))
+            g0 = next(s for s in st2["sessions"] if s["session_wxid"] == "g000@chatroom")
+            assert g0["tier"] == "primary"
+
+        # Ignore & unignore works, filehelper is protected
+        post("/api/rules/session", {"session_wxid": "wxid_spam", "action": "ignore"})
+        assert "wxid_spam" in SharedRules.load_or_init(cfg.events_root()).ignore_list
+        post("/api/rules/session", {"session_wxid": "wxid_spam", "action": "unignore"})
+        assert "wxid_spam" not in SharedRules.load_or_init(cfg.events_root()).ignore_list
+
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            post("/api/rules/session", {"session_wxid": "filehelper", "action": "ignore"})
+        assert exc.value.code == 400
+    finally:
+        console.stop()

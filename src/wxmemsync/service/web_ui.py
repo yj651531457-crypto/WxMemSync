@@ -9,7 +9,7 @@ import json
 import os
 import secrets
 import threading
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import urlparse
 
 from wxmemsync.core.archive_db import ArchiveDB
 from wxmemsync.core.config import (
@@ -42,23 +42,28 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   :root{--bg:#f4f6f9;--card:#fff;--border:#e2e8f0;--text:#1e293b;--muted:#64748b;--pri:#2563eb;--ok:#16a34a;--warn:#d97706;--err:#dc2626;}
   body{font-family:"Microsoft YaHei",system-ui,sans-serif;background:var(--bg);color:var(--text);margin:0;padding:20px;}
   .wrap{max-width:1120px;margin:0 auto;}
-  header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;}
+  header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;gap:12px;flex-wrap:wrap;}
   h1{font-size:20px;margin:0;}
-  .badge{padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;color:#fff;}
+  .badge{padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;color:#fff;white-space:nowrap;}
   .b-green{background:var(--ok);}.b-blue{background:var(--pri);}.b-yellow{background:var(--warn);}.b-red{background:var(--err);}
   .tabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap;}
-  .tab{padding:8px 16px;border:1px solid var(--border);background:var(--card);border-radius:8px;cursor:pointer;font-size:14px;}
+  .tab{padding:8px 16px;border:1px solid var(--border);background:var(--card);color:var(--text);border-radius:8px;cursor:pointer;font-size:14px;white-space:nowrap;}
+  .tab:hover{background:#eef2ff;border-color:#bfdbfe;}
   .tab.active{background:var(--pri);color:#fff;border-color:var(--pri);}
   .panel{display:none;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:20px;}
   .panel.active{display:block;}
-  .row{display:grid;grid-template-columns:200px 1fr;gap:12px;align-items:center;margin-bottom:12px;}
+  .row{display:grid;grid-template-columns:210px 1fr;gap:12px;align-items:center;margin-bottom:12px;}
   input[type=text],input[type=number],input[type=password],textarea,select{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;}
-  button{padding:8px 14px;border:none;border-radius:6px;background:var(--pri);color:#fff;cursor:pointer;font-size:13px;}
+  input[type=checkbox]{justify-self:start;width:18px;height:18px;cursor:pointer;margin:0;}
+  button{padding:8px 14px;border:none;border-radius:6px;background:var(--pri);color:#fff;cursor:pointer;font-size:13px;white-space:nowrap;flex-shrink:0;}
   button.sec{background:#475569;} button.warn{background:var(--warn);} button.err{background:var(--err);}
+  button.sm{padding:5px 10px;font-size:12px;}
   table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px;}
-  th,td{border-bottom:1px solid var(--border);padding:8px 6px;text-align:left;}
+  th,td{border-bottom:1px solid var(--border);padding:8px 6px;text-align:left;vertical-align:middle;}
   pre{background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;font-size:12px;overflow:auto;max-height:280px;}
   .msg{padding:10px 12px;border-radius:6px;margin-bottom:12px;background:#dbeafe;color:#1e40af;display:none;}
+  .banner-warn{padding:10px 12px;border-radius:8px;margin-bottom:12px;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;display:none;font-size:13px;}
+  .chip{display:inline-flex;align-items:center;gap:6px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:999px;padding:4px 10px;font-size:12px;margin:4px 6px 4px 0;}
 </style>
 </head>
 <body>
@@ -70,9 +75,11 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     </div>
     <div style="display:flex;gap:8px;align-items:center;">
       <span id="statusBadge" class="badge b-blue">加载中</span>
+      <button class="sec" onclick="loadState()">刷新状态</button>
       <button onclick="triggerSync()">立即同步</button>
     </div>
   </header>
+  <div id="cloneBanner" class="banner-warn">检测到程序已迁移至新电脑（已自动分配新设备号），请核对下方目录配置并点击「保存配置并校验」。</div>
   <div id="toast" class="msg"></div>
   <div class="tabs">
     <button class="tab active" onclick="showTab(0,this)">1. 路径与 Syncthing</button>
@@ -86,10 +93,10 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     <div class="row"><label>同步区根目录 (sync_root)</label><input type="text" id="cfg_sync"></div>
     <div class="row"><label>MD 输出目录 (md_output_root)</label><input type="text" id="cfg_md"></div>
     <div class="row"><label>同步间隔 (分钟)</label><input type="number" id="cfg_int" min="1" max="1440"></div>
-    <div class="row"><label>MD 文件只读保护 (READONLY)</label><input type="checkbox" id="cfg_ro" style="width:auto;"></div>
-    <div class="row"><label>开机自动静默启动</label><input type="checkbox" id="cfg_auto" style="width:auto;"></div>
+    <div class="row"><label>MD 文件只读保护 (READONLY)</label><input type="checkbox" id="cfg_ro"></div>
+    <div class="row"><label>开机自动静默启动</label><input type="checkbox" id="cfg_auto"></div>
     <div class="row"><label>Syncthing 本机 API 地址</label><input type="text" id="cfg_sturl" placeholder="http://127.0.0.1:8384"></div>
-    <div class="row"><label>Syncthing API Key (留空不改)</label><input type="password" id="cfg_stkey" placeholder="仅存于本机 local_secrets.json"></div>
+    <div class="row"><label>Syncthing API Key</label><input type="password" id="cfg_stkey" placeholder="未配置（仅存于本机 local_secrets.json）"></div>
     <div style="display:flex;gap:10px;margin-top:12px;">
       <button onclick="saveConfig()">保存配置并校验</button>
       <button class="sec" onclick="fixStignore()">一键校验/修复 .stignore</button>
@@ -97,13 +104,32 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   </div>
 
   <div class="panel" id="p1">
-    <div style="display:flex;gap:8px;margin-bottom:10px;">
-      <input type="text" id="sess_q" placeholder="搜索会话名称或 wxid..." oninput="renderSessions()">
+    <div style="display:flex;gap:8px;margin-bottom:10px;align-items:center;flex-wrap:wrap;">
+      <input type="text" id="sess_q" style="flex:1;min-width:220px;" placeholder="搜索会话名称或 wxid..." oninput="resetAndRenderSessions()">
+      <select id="sess_filter" style="width:170px;" onchange="resetAndRenderSessions()">
+        <option value="all">全部会话</option>
+        <option value="groups">仅群聊</option>
+        <option value="dms">仅私聊</option>
+        <option value="primary">主记忆区 (primary)</option>
+        <option value="archive">普通归档 (archive)</option>
+        <option value="hidden">已隐藏 (hidden)</option>
+      </select>
+      <span id="sess_count" style="font-size:12px;color:var(--muted);"></span>
     </div>
     <table>
       <thead><tr><th>显示名</th><th>wxid</th><th>稳定目录</th><th>消息数</th><th>当前分层</th><th>操作</th></tr></thead>
       <tbody id="sess_body"></tbody>
     </table>
+    <div id="sess_more_wrap" style="margin-top:10px;display:none;">
+      <button class="sec" onclick="loadMoreSessions()">加载更多会话</button>
+    </div>
+    <hr style="margin:20px 0;border:none;border-top:1px solid var(--border);">
+    <h3 style="margin-top:0;">彻底忽略名单（仅向前生效，不回溯擦除历史）</h3>
+    <div style="display:flex;gap:8px;margin-bottom:10px;max-width:560px;">
+      <input type="text" id="ignore_input" placeholder="输入需忽略的 wxid 或群号（filehelper 与本人受保护）">
+      <button class="warn" onclick="addIgnore()">加入忽略</button>
+    </div>
+    <div id="ignore_list_box"></div>
   </div>
 
   <div class="panel" id="p2">
@@ -127,7 +153,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     <div id="orphan_res" style="font-size:13px;margin-bottom:16px;color:var(--muted);">尚未扫描</div>
     <h3>一键冷备份到移动硬盘</h3>
     <div class="row"><label>移动硬盘目标目录</label><div style="display:flex;gap:8px;"><input type="text" id="bak_dir" placeholder="例如 E:\\WxBackup"><button onclick="runBackup()">开始冷备份</button></div></div>
-    <div class="row"><label>附带便携程序源码</label><input type="checkbox" id="bak_port" checked style="width:auto;"></div>
+    <div class="row"><label>附带便携程序源码</label><input type="checkbox" id="bak_port" checked></div>
     <h3>脱敏运行日志</h3>
     <pre id="log_box"></pre>
   </div>
@@ -135,7 +161,13 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 <script>
 const TOKEN = __CSRF_TOKEN__;
 let STATE = null;
+let SESS_LIMIT = 100;
 
+function escHtml(s){
+  return String(s ?? '').replace(/[&<>"']/g, c => ({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  }[c]));
+}
 function toast(msg, isErr=false){
   const el=document.getElementById('toast');
   el.textContent=msg;
@@ -162,6 +194,7 @@ async function loadState(){
     STATE = await api('/api/state');
     const b = STATE.bootstrap;
     document.getElementById('subhead').textContent = `设备: ${b.device_id} | 绑定账号: ${STATE.owner_wxid || '未初始化'} | 待补解图片: ${STATE.pending_media_count}`;
+    document.getElementById('cloneBanner').style.display = b.cloned_detected ? 'block' : 'none';
     const sb = document.getElementById('statusBadge');
     sb.className = 'badge b-'+(STATE.status.color || 'green');
     sb.textContent = STATE.status.summary || '就绪';
@@ -172,32 +205,82 @@ async function loadState(){
     document.getElementById('cfg_ro').checked = !!b.readonly_md;
     document.getElementById('cfg_auto').checked = !!STATE.autostart;
     document.getElementById('cfg_sturl').value = b.syncthing_url || 'http://127.0.0.1:8384';
+    document.getElementById('cfg_stkey').value = '';
+    document.getElementById('cfg_stkey').placeholder = STATE.has_syncthing_api_key
+      ? '已配置（留空保持不变）'
+      : '未配置（仅存于本机 local_secrets.json）';
 
     const kd = STATE.key_diagnostics || {};
     document.getElementById('key_diag').innerHTML =
       `微信进程: <b>${kd.weixin_online?'在线':'离线'}</b> | 数据库密钥覆盖: <b>${kd.covered||0}/${kd.essential_total||0}</b> | 图片密钥: <b>${kd.has_img_key?'有':'无'}</b> | kvcomm: <b>${kd.kvcomm_ready?'就绪':'缺缓存'}</b>`;
 
     const st = STATE.syncthing || {};
+    const stDesc = st.online
+      ? `在线 (${st.completion_pct!==undefined?Number(st.completion_pct).toFixed(1)+'%':'100%'}, 对端 ${st.connected_peers||0}/${st.total_peers||0})`
+      : escHtml(st.error || '未配置 API Key');
     document.getElementById('diag_box').innerHTML =
-      `Syncthing: <b>${st.online?'在线':'离线/未配置'}</b> (${st.completion_pct!==undefined?st.completion_pct.toFixed(1)+'%':'-'}) | 冲突文件: <b>${(st.conflicts||[]).length}</b> | 设备分段统计: <code>${JSON.stringify(STATE.devices)}</code>`;
+      `Syncthing: <b>${stDesc}</b> | 冲突文件: <b>${(st.conflicts||[]).length}</b> | 设备分段统计: <code>${escHtml(JSON.stringify(STATE.devices))}</code>`;
     document.getElementById('log_box').textContent = (STATE.recent_logs || []).join('\\n');
     renderSessions();
+    renderIgnoreList();
   }catch(e){ toast('加载失败: '+e.message, true); }
 }
+function resetAndRenderSessions(){ SESS_LIMIT = 100; renderSessions(); }
+function loadMoreSessions(){ SESS_LIMIT += 100; renderSessions(); }
 function renderSessions(){
   if(!STATE) return;
   const q=(document.getElementById('sess_q').value||'').toLowerCase();
+  const flt=document.getElementById('sess_filter').value||'all';
+  const filtered=(STATE.sessions||[]).filter(s=>{
+    if(flt==='groups' && !s.is_group) return false;
+    if(flt==='dms' && s.is_group) return false;
+    if((flt==='primary'||flt==='archive'||flt==='hidden') && s.tier!==flt) return false;
+    if(q && !(s.display_name||'').toLowerCase().includes(q) && !s.session_wxid.toLowerCase().includes(q)) return false;
+    return true;
+  });
+  const shown = filtered.slice(0, SESS_LIMIT);
+  document.getElementById('sess_count').textContent = `显示 ${shown.length} / ${filtered.length} 个会话`;
+  document.getElementById('sess_more_wrap').style.display = filtered.length > SESS_LIMIT ? 'block' : 'none';
+
   const tbody=document.getElementById('sess_body');
   tbody.innerHTML='';
-  const rows=(STATE.sessions||[]).filter(s=>!q || (s.display_name||'').toLowerCase().includes(q) || s.session_wxid.toLowerCase().includes(q)).slice(0,150);
-  for(const s of rows){
+  for(const s of shown){
     const tr=document.createElement('tr');
+    const wx = escHtml(s.session_wxid);
+    const dn = escHtml(s.display_name);
+    const sd = escHtml(s.stable_dir);
     const btns = s.is_group
-      ? `<button onclick="setTier('${s.session_wxid}','primary')">星标重要</button> <button class="sec" onclick="setTier('${s.session_wxid}','archive')">普通归档</button> <button class="warn" onclick="setTier('${s.session_wxid}','hidden')">隐藏</button>`
-      : `<button class="sec" onclick="renameDir('${s.session_wxid}','${(s.stable_dir||'').replace(/'/g,'')}')">改目录名</button>`;
-    tr.innerHTML=`<td>${s.display_name}</td><td><code>${s.session_wxid}</code></td><td>${s.stable_dir}</td><td>${s.msg_count}</td><td><b>${s.tier}</b></td><td>${btns}</td>`;
+      ? `<button class="sm" data-act="tier" data-tier="primary" data-wxid="${wx}">星标重要</button> `
+        + `<button class="sm sec" data-act="tier" data-tier="archive" data-wxid="${wx}">普通归档</button> `
+        + `<button class="sm warn" data-act="tier" data-tier="hidden" data-wxid="${wx}">隐藏</button>`
+      : `<button class="sm sec" data-act="rename" data-wxid="${wx}" data-dir="${sd}">改目录名</button>`;
+    tr.innerHTML=`<td>${dn}</td><td><code>${wx}</code></td><td>${sd}</td><td>${s.msg_count}</td><td><b>${escHtml(s.tier)}</b></td><td>${btns}</td>`;
     tbody.appendChild(tr);
   }
+}
+function renderIgnoreList(){
+  const box=document.getElementById('ignore_list_box');
+  const list=(STATE && STATE.rules && STATE.rules.ignore_list) || [];
+  if(!list.length){ box.innerHTML='<span style="font-size:12px;color:var(--muted);">当前忽略名单为空</span>'; return; }
+  box.innerHTML = list.map(w=>`<span class="chip"><code>${escHtml(w)}</code><button class="sm err" data-act="unignore" data-wxid="${escHtml(w)}">移除</button></span>`).join('');
+}
+document.getElementById('sess_body').addEventListener('click', async (ev)=>{
+  const btn = ev.target.closest('button[data-act]');
+  if(!btn) return;
+  const act = btn.dataset.act;
+  const wxid = btn.dataset.wxid;
+  if(act==='tier') await setTier(wxid, btn.dataset.tier);
+  if(act==='rename') await renameDir(wxid, btn.dataset.dir||'');
+});
+document.getElementById('ignore_list_box').addEventListener('click', async (ev)=>{
+  const btn = ev.target.closest('button[data-act="unignore"]');
+  if(!btn) return;
+  try{ await api('/api/rules/session','POST',{session_wxid:btn.dataset.wxid, action:'unignore'}); toast('已移出忽略名单'); loadState(); }catch(e){toast(e.message,true);}
+});
+async function addIgnore(){
+  const v=(document.getElementById('ignore_input').value||'').trim();
+  if(!v) return;
+  try{ await api('/api/rules/session','POST',{session_wxid:v, action:'ignore'}); document.getElementById('ignore_input').value=''; toast('已加入忽略名单（仅向前生效）'); loadState(); }catch(e){toast(e.message,true);}
 }
 async function triggerSync(){ try{ await api('/api/sync','POST',{}); toast('已触发后台同步'); setTimeout(loadState,1200);}catch(e){toast(e.message,true);} }
 async function saveConfig(){
@@ -262,6 +345,7 @@ class LocalWebConsole:
         cfg = BootstrapConfig.load_or_init(self.bootstrap_path)
         events_root = cfg.events_root()
         meta = VaultMeta.load(events_root)
+        rules = SharedRules.load_or_init(events_root) if os.path.isdir(events_root) else SharedRules()
         acc = None
         try:
             acc = wx4_paths.find_account()
@@ -274,7 +358,7 @@ class LocalWebConsole:
         archive_p = os.path.join(priv_dir, "archive.db")
         if owner_wxid and os.path.isfile(archive_p):
             with ArchiveDB(archive_p) as db:
-                sessions = db.list_sessions(tier="all", limit=500)
+                sessions = db.list_sessions(tier="all", limit=5000)
 
         db_storage = (acc or {}).get("db_storage", "")
         key_diag = get_key_diagnostics(
@@ -283,7 +367,6 @@ class LocalWebConsole:
             os.path.join(priv_dir, "wx4_img_key.txt"),
         )
 
-        # Device event summary
         devices_summary = {}
         dev_root = os.path.join(events_root, "devices")
         if os.path.isdir(dev_root):
@@ -306,7 +389,6 @@ class LocalWebConsole:
                     "last_time": datetime.fromtimestamp(latest_mtime).strftime("%Y-%m-%d %H:%M") if latest_mtime else "-",
                 }
 
-        # Pending media count
         pending_cnt = 0
         pending_p = os.path.join(priv_dir, "media_pending.jsonl")
         if os.path.isfile(pending_p):
@@ -315,7 +397,6 @@ class LocalWebConsole:
             except OSError:
                 pass
 
-        # Recent logs
         recent_logs = []
         log_p = os.path.join(priv_dir, "logs", "wxmemsync.log")
         if os.path.isfile(log_p):
@@ -325,6 +406,7 @@ class LocalWebConsole:
             except OSError:
                 pass
 
+        has_st_key = bool(owner_wxid and LocalSecrets.load(priv_dir).syncthing_api_key)
         snap_dict = {"color": "green", "summary": "就绪"}
         st_dict = {}
         if self.scheduler is not None:
@@ -339,6 +421,8 @@ class LocalWebConsole:
                     "configured": st.configured,
                     "online": st.online,
                     "completion_pct": st.completion_pct,
+                    "connected_peers": st.connected_peers,
+                    "total_peers": st.total_peers,
                     "conflicts": st.conflicts,
                     "error": st.error,
                 }
@@ -357,12 +441,18 @@ class LocalWebConsole:
                 "syncthing_url": cfg.syncthing_url,
                 "cloned_detected": cfg.cloned_detected,
             },
+            "has_syncthing_api_key": has_st_key,
             "autostart": is_autostart_enabled(),
             "status": snap_dict,
             "syncthing": st_dict,
             "key_diagnostics": key_diag,
             "devices": devices_summary,
             "pending_media_count": pending_cnt,
+            "rules": {
+                "starred_groups": rules.starred_groups,
+                "hidden_groups": rules.hidden_groups,
+                "ignore_list": rules.ignore_list,
+            },
             "sessions": sessions,
             "recent_logs": recent_logs,
         }
@@ -372,7 +462,7 @@ class LocalWebConsole:
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, format, *args):
-                return  # Silence stdout HTTP noise
+                return
 
             def _send_json(self, code: int, payload: dict) -> None:
                 raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -399,8 +489,6 @@ class LocalWebConsole:
             def do_GET(self):
                 parsed = urlparse(self.path)
                 if parsed.path == "/":
-                    qs = parse_qs(parsed.query)
-                    # Allow initial page load; embedded CSRF token authorizes JS API calls
                     html_doc = HTML_TEMPLATE.replace(
                         "__CSRF_TOKEN__", json.dumps(console.csrf_token)
                     ).encode("utf-8")
@@ -454,9 +542,15 @@ class LocalWebConsole:
                             sec.syncthing_api_key = st_key
                             sec.save()
                         if "autostart" in body:
-                            set_autostart(bool(body["autostart"]), console.bootstrap_path)
+                            set_autostart(
+                                bool(body["autostart"]),
+                                console.bootstrap_path,
+                                portable_dir=console.portable_dir,
+                            )
                         if os.path.isdir(cfg.sync_root):
                             ensure_stignore(cfg.sync_root, cfg.md_output_root)
+                        if console.scheduler:
+                            console.scheduler.trigger_now()
                         self._send_json(HTTPStatus.OK, {"ok": True})
                         return
 
@@ -466,10 +560,19 @@ class LocalWebConsole:
                         return
 
                     if parsed.path == "/api/rules/session":
-                        swxid = body.get("session_wxid") or ""
+                        swxid = (body.get("session_wxid") or "").strip()
                         if not swxid:
                             raise ValueError("缺少 session_wxid")
                         rules = SharedRules.load_or_init(events_root)
+                        action = body.get("action")
+                        if action == "ignore":
+                            if rules.is_protected_session(swxid, owner_wxid):
+                                raise ValueError("受保护会话（文件传输助手/本人）禁止加入忽略名单")
+                            if swxid not in rules.ignore_list:
+                                rules.ignore_list.append(swxid)
+                        elif action == "unignore":
+                            rules.ignore_list = [x for x in rules.ignore_list if x != swxid]
+
                         if "tier" in body:
                             t = body["tier"]
                             rules.starred_groups = [x for x in rules.starred_groups if x != swxid]
@@ -485,6 +588,11 @@ class LocalWebConsole:
                             else:
                                 rules.dir_overrides.pop(swxid, None)
                         rules.save(events_root)
+
+                        archive_p = os.path.join(priv_dir, "archive.db")
+                        if owner_wxid and os.path.isfile(archive_p):
+                            with ArchiveDB(archive_p) as db:
+                                db.reconcile_rules(rules, owner_wxid)
                         if console.scheduler:
                             console.scheduler.trigger_now()
                         self._send_json(HTTPStatus.OK, {"ok": True})

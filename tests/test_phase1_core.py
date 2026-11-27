@@ -584,3 +584,38 @@ def test_account_lock_circuit_breaker_and_clone_guard(tmp_path):
     assert len(added) == 4
     st_text = (sync / ".stignore").read_text(encoding="utf-8")
     assert "*.bak" in st_text and "微信聊天/私聊" in st_text
+
+
+def test_index_wikilink_and_nested_fence_safety(tmp_path):
+    """Regression: parenthesized group names use wikilinks and ``` inside .md files uses ~~~~."""
+    rules = SharedRules()
+    db = ArchiveDB(str(tmp_path / "archive.db"))
+    try:
+        dirty = db.ingest_events(
+            [
+                {
+                    "v": 2, "ev": "session_meta", "device_id": "PC-A",
+                    "session_wxid": "g1@chatroom", "display_name": "项目讨论 (3人) | 测试",
+                    "proposed_stable_dir": "项目讨论 (3人) _ 测试", "is_group": 1, "observed_at": 1000,
+                },
+                {
+                    "v": 2, "ev": "msg", "device_id": "PC-A",
+                    "session_wxid": "g1@chatroom", "msg_uid": "svr:1", "server_id": 1,
+                    "create_time": 1795852800, "msg_type": 49, "kind": "file",
+                    "text": "[文件] notes.md", "file_name": "notes.md",
+                    "file_content": "# Title\n```python\nprint('hi')\n```\n",
+                },
+            ],
+            rules,
+            "wxid_owner",
+        )
+        md_root = tmp_path / "md"
+        MarkdownRenderer(db, str(md_root), readonly=False).render(dirty)
+
+        idx_txt = (md_root / "_聊天索引.md").read_text(encoding="utf-8")
+        assert "[[其他群聊/" in idx_txt and "|项目讨论 (3人) ｜ 测试]]" in idx_txt
+
+        note_txt = list((md_root / "其他群聊").rglob("*.md"))[0].read_text(encoding="utf-8")
+        assert "~~~~md" in note_txt and note_txt.count("~~~~") == 2
+    finally:
+        db.close()
