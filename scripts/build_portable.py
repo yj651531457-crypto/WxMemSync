@@ -108,13 +108,31 @@ def _write_launchers(out_dir: str) -> None:
     with open(os.path.join(out_dir, "WxMemSync_MCP.bat"), "w", encoding="ascii") as f:
         f.write(mcp_bat)
 
+    shortcut_vbs = (
+        'Set fso = CreateObject("Scripting.FileSystemObject")\r\n'
+        'appDir = fso.GetParentFolderName(WScript.ScriptFullName)\r\n'
+        'Set sh = CreateObject("WScript.Shell")\r\n'
+        'desk = sh.SpecialFolders("Desktop")\r\n'
+        'Set sc = sh.CreateShortcut(fso.BuildPath(desk, "WxMemSync.lnk"))\r\n'
+        'sc.TargetPath = fso.BuildPath(appDir, "runtime\\pythonw.exe")\r\n'
+        'boot = fso.BuildPath(appDir, "local_bootstrap.json")\r\n'
+        'sc.Arguments = "-I -m wxmemsync.service.tray --init --bootstrap """ & boot & """ --portable-dir """ & appDir & """"\r\n'
+        'sc.WorkingDirectory = appDir\r\n'
+        'sc.Description = "WxMemSync 微信记忆同步托盘"\r\n'
+        'sc.Save\r\n'
+        'MsgBox "已在桌面创建 WxMemSync 快捷方式！", 64, "WxMemSync"\r\n'
+    )
+    with open(os.path.join(out_dir, "创建桌面快捷方式.vbs"), "w", encoding="gbk") as f:
+        f.write(shortcut_vbs)
+
     guide = (
         "# WxMemSync 绿色便携版使用说明\n\n"
-        "1. **首次启动**：双击桌面 `WxMemSync` 快捷方式或本目录 `启动WxMemSync.vbs`（调用官方签名 `pythonw.exe` 无黑框运行），右下角出现托盘图标。\n"
-        "2. **打开控制台**：右键托盘图标 ->「打开配置面板」，可通过「选择目录…」与「自动识别本机 Syncthing」完成配置。\n"
-        "3. **刷新密钥**：若托盘变红，右键点击「刷新微信密钥（需管理员）」并在 UAC 弹窗点是即可。\n"
-        "4. **CLI 与 MCP**：运行 `WxMemSync_CLI.bat --help` 查看命令行；或在控制台「5. AI 接入与记忆试搜」一键复制 MCP JSON 配入 Antigravity / WorkBuddy。\n"
-        "5. **跨机迁移**：完整指南见 `docs/MIGRATION_GUIDE.md`。\n"
+        "1. **创建快捷方式（可选）**：在新电脑解压后，双击本目录 `创建桌面快捷方式.vbs` 即可一键在桌面生成 `WxMemSync` 图标。\n"
+        "2. **首次启动**：双击桌面 `WxMemSync` 快捷方式或本目录 `启动WxMemSync.vbs`（调用官方签名 `pythonw.exe` 无黑框运行），右下角出现托盘图标。\n"
+        "3. **打开控制台**：右键托盘图标 ->「打开配置面板」，可通过「选择目录…」与「自动识别本机 Syncthing」完成配置。\n"
+        "4. **刷新密钥**：若托盘变红，右键点击「刷新微信密钥（需管理员）」并在 UAC 弹窗点是即可。\n"
+        "5. **CLI 与 MCP**：运行 `WxMemSync_CLI.bat --help` 查看命令行；或在控制台「5. AI 接入与记忆试搜」一键复制 MCP JSON 配入 Antigravity / WorkBuddy。\n"
+        "6. **跨机迁移**：完整指南见 `docs/MIGRATION_GUIDE.md`。\n"
     )
     with open(os.path.join(out_dir, "使用说明.md"), "w", encoding="utf-8") as f:
         f.write(guide)
@@ -228,6 +246,51 @@ def create_desktop_shortcut(deploy_dir: str, shortcut_name: str = "WxMemSync.lnk
     return ""
 
 
+def build_sfx_exe(
+    src_dir: str,
+    sfx_out_path: str,
+    seven_z_exe: str = r"C:\Program Files\7-Zip\7z.exe",
+    sfx_mod: str = r"C:\Program Files\7-Zip\7z.sfx",
+) -> str:
+    """Package a clean portable build into a GUI self-extracting .exe via 7-Zip."""
+    import tempfile
+
+    if not os.path.isfile(seven_z_exe) or not os.path.isfile(sfx_mod):
+        raise FileNotFoundError(f"未找到 7-Zip 或 7z.sfx: {seven_z_exe} / {sfx_mod}")
+
+    exclude_dirs = {"__pycache__", ".pytest_cache"}
+    exclude_files = {"local_bootstrap.json", "local_secrets.json", "wx4_keys.json", "wx4_img_key.txt"}
+    exclude_exts = (".pyc", ".pyo", ".log", ".db", ".db-wal", ".db-shm", ".jsonl", ".tmp")
+
+    out_abs = os.path.abspath(sfx_out_path)
+    os.makedirs(os.path.dirname(out_abs), exist_ok=True)
+    tmp_out = out_abs + ".tmp.exe"
+    if os.path.exists(tmp_out):
+        os.remove(tmp_out)
+
+    with tempfile.TemporaryDirectory(prefix="wxmem_sfx_") as tmpdir:
+        stage = os.path.join(tmpdir, "WxMemSync")
+        for root, dirs, files in os.walk(src_dir):
+            dirs[:] = [d for d in dirs if d not in exclude_dirs]
+            rel = os.path.relpath(root, src_dir)
+            dst_dir = stage if rel == "." else os.path.join(stage, rel)
+            os.makedirs(dst_dir, exist_ok=True)
+            for fn in files:
+                if fn in exclude_files or fn.lower().endswith(exclude_exts):
+                    continue
+                shutil.copy2(os.path.join(root, fn), os.path.join(dst_dir, fn))
+
+        subprocess.run(
+            [seven_z_exe, "a", "-t7z", f"-sfx{sfx_mod}", "-mx=5", "-y", tmp_out, "WxMemSync"],
+            cwd=tmpdir,
+            check=True,
+        )
+    os.replace(tmp_out, out_abs)
+    sz_mb = os.path.getsize(out_abs) / (1024 * 1024)
+    print(f"[+] Built GUI SFX self-extractor: {out_abs} ({sz_mb:.2f} MB)")
+    return out_abs
+
+
 def main(argv: list[str] | None = None) -> int:
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     ap = argparse.ArgumentParser(description="Build portable WxMemSync distribution")
@@ -239,6 +302,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--deploy", default="", help="Optional target deployment directory (e.g. D:\\WxMemSync)")
     ap.add_argument("--seed-bootstrap", default="", help="Optional local_bootstrap.json to seed deploy dir")
     ap.add_argument("--desktop-shortcut", action="store_true", help="Create Desktop WxMemSync.lnk")
+    ap.add_argument("--sfx", default="", help="Optional output path for 7-Zip GUI self-extracting .exe")
     args = ap.parse_args(argv)
 
     built = build_portable(repo_root, args.out, args.ffmpeg)
@@ -247,6 +311,8 @@ def main(argv: list[str] | None = None) -> int:
         target = deploy_portable(built, args.deploy, seed_bootstrap=args.seed_bootstrap or None)
     if args.desktop_shortcut:
         create_desktop_shortcut(target)
+    if args.sfx:
+        build_sfx_exe(built, args.sfx)
     return 0
 
 
