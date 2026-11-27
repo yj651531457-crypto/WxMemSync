@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wxmemsync"
+version = "0.1.0"
+description = "PC WeChat 4.x incremental sync engine and AI memory warehouse"
+requires-python = ">=3.11"
+dependencies = [
+    "pycryptodomex>=3.20.0",
+    "zstandard>=0.22.0",
+    "Pillow>=10.0.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
