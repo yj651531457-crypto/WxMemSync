@@ -22,7 +22,12 @@ from wxmemsync.service.key_helper import (
 )
 from wxmemsync.service.scheduler import SyncScheduler
 from wxmemsync.service.secrets import LocalSecrets, validate_loopback_url
-from wxmemsync.service.syncthing import SyncthingMonitor, scan_sync_conflicts
+from wxmemsync.service.syncthing import (
+    SyncthingMonitor,
+    _extract_syncthing_homes_from_cmdline,
+    discover_local_syncthing_config,
+    scan_sync_conflicts,
+)
 from wxmemsync.service.tray import create_tray_image
 from wxmemsync.service.web_ui import LocalWebConsole
 
@@ -300,5 +305,89 @@ def test_web_ui_css_pagination_reconcile_and_ignore_list(tmp_path, monkeypatch):
         with pytest.raises(urllib.error.HTTPError) as exc:
             post("/api/rules/session", {"session_wxid": "filehelper", "action": "ignore"})
         assert exc.value.code == 400
+    finally:
+        console.stop()
+
+
+def test_syncthing_config_xml_autodiscovery(tmp_path):
+    homes = _extract_syncthing_homes_from_cmdline(
+        r'"C:\Tools\Syncthing\syncthing.exe" -H "C:\Tools\Syncthing\config" --no-browser'
+    )
+    assert homes == [r"C:\Tools\Syncthing\config"]
+
+    xml_p = tmp_path / "config.xml"
+    xml_p.write_text(
+        '<configuration version="37">'
+        '<gui enabled="true" tls="false">'
+        '<address>0.0.0.0:8384</address>'
+        '<apikey>test-api-key-123</apikey>'
+        '</gui></configuration>',
+        encoding="utf-8",
+    )
+    found = discover_local_syncthing_config([str(xml_p)])
+    assert found is not None
+    assert found["url"] == "http://127.0.0.1:8384"
+    assert found["api_key"] == "test-api-key-123"
+
+
+def test_web_ui_batch_rules_search_and_mcp_config(tmp_path, monkeypatch):
+    priv = tmp_path / "priv"
+    sync = tmp_path / "vault"
+    priv.mkdir()
+    sync.mkdir()
+    boot = tmp_path / "local_bootstrap.json"
+    cfg = BootstrapConfig.load_or_init(str(boot), str(priv), str(sync))
+    owner = "wxid_owner"
+    VaultMeta.init_or_verify(cfg.events_root(), owner, cfg.device_id)
+    rules = SharedRules()
+    rules.save(cfg.events_root())
+
+    acc_priv = cfg.private_account_dir(owner)
+    os.makedirs(acc_priv, exist_ok=True)
+    with ArchiveDB(os.path.join(acc_priv, "archive.db")) as db:
+        db.ingest_events(
+            [
+                {"v": 2, "ev": "session_meta", "device_id": cfg.device_id, "session_wxid": "g1@chatroom", "display_name": "群一", "proposed_stable_dir": "群一", "is_group": 1, "observed_at": 1000},
+                {"v": 2, "ev": "session_meta", "device_id": cfg.device_id, "session_wxid": "g2@chatroom", "display_name": "群二", "proposed_stable_dir": "群二", "is_group": 1, "observed_at": 1001},
+                {"v": 2, "ev": "msg", "device_id": cfg.device_id, "session_wxid": "g1@chatroom", "msg_uid": "svr:1", "server_id": 1, "create_time": 1795852800, "msg_type": 1, "kind": "text", "text": "核心密码备忘"},
+                {"v": 2, "ev": "msg", "device_id": cfg.device_id, "session_wxid": "g2@chatroom", "msg_uid": "svr:2", "server_id": 2, "create_time": 1795852810, "msg_type": 1, "kind": "text", "text": "项目排期"},
+            ],
+            rules,
+            owner,
+        )
+
+    monkeypatch.setattr("wxmemsync.wx4.paths.find_account", lambda wxid=None: None)
+    console = LocalWebConsole(str(boot))
+    url = console.start()
+    base = url.split("/?")[0]
+    try:
+        with urllib.request.urlopen(f"{base}/") as r:
+            html = r.read().decode("utf-8")
+            assert "选择目录…" in html
+            assert "5. AI 接入与记忆试搜" in html
+            assert "autoDiscoverSyncthing" in html
+
+        with urllib.request.urlopen(f"{base}/api/state") as r:
+            st = json.loads(r.read().decode("utf-8"))
+            mcp_obj = json.loads(st["mcp_config_json"])
+            assert "wxmemsync" in mcp_obj["mcpServers"]
+
+        def post(path, payload):
+            req = urllib.request.Request(
+                f"{base}{path}",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json", "X-CSRF-Token": console.csrf_token},
+                method="POST",
+            )
+            with urllib.request.urlopen(req) as r:
+                return json.loads(r.read().decode("utf-8"))
+
+        # Batch promote two groups to primary -> immediately searchable via /api/search
+        res_b = post("/api/rules/batch", {"session_wxids": ["g1@chatroom", "g2@chatroom"], "tier": "primary"})
+        assert res_b["updated"] == 2
+
+        res_s = post("/api/search", {"query": "密码", "tier": "primary"})
+        assert res_s["count"] == 1
+        assert "elapsed_ms" in res_s
     finally:
         console.stop()
