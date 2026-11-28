@@ -21,7 +21,7 @@ def build_autostart_command(
         if os.path.isfile(cand):
             exe = cand
     boot = os.path.abspath(bootstrap_path)
-    cmd = f'"{exe}" -I -m wxmemsync.service.tray --init --bootstrap "{boot}"'
+    cmd = f'"{exe}" -I -m wxmemsync.service.tray --silent --init --bootstrap "{boot}"'
     if portable_dir:
         cmd += f' --portable-dir "{os.path.abspath(portable_dir)}"'
     return cmd

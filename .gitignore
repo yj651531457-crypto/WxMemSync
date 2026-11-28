@@ -16,6 +16,8 @@ watermarks.json
 event_cursors.json
 sync_state.json
 media_pending.jsonl
+.tray_ipc.json
+crash.log
 
 # 2. 本地数据库、日志、缓存、运行时与构建产物
 *.db

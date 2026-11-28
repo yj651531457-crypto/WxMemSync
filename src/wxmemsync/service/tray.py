@@ -1,16 +1,19 @@
 # -*- coding: utf-8 -*-
-"""Windows system tray application with 4-color live icon and on-demand Web UI."""
+"""Windows system tray application with 4-color live icon, IPC focus, and Web UI."""
 from __future__ import annotations
 
 import argparse
+import ctypes
 import os
 import sys
+import traceback
 import webbrowser
 
 from PIL import Image, ImageDraw
 import pystray
 
 from wxmemsync.core.config import BootstrapConfig, VaultMeta
+from wxmemsync.core.utils import atomic_write_json, is_pid_alive, load_json
 from wxmemsync.wx4 import paths as wx4_paths
 
 from .autostart import is_autostart_enabled, set_autostart
@@ -37,9 +40,32 @@ def create_tray_image(color_name: str) -> Image.Image:
     draw = ImageDraw.Draw(img)
     rgba = COLOR_RGB.get(color_name, COLOR_RGB["green"])
     draw.ellipse((4, 4, 60, 60), fill=rgba, outline=(255, 255, 255, 230), width=4)
-    # Inner "W" emblem dot
     draw.ellipse((22, 22, 42, 42), fill=(255, 255, 255, 220))
     return img
+
+
+def _ipc_path(bootstrap_path: str) -> str:
+    return os.path.join(os.path.dirname(os.path.abspath(bootstrap_path)), ".tray_ipc.json")
+
+
+def _try_open_existing_console(bootstrap_path: str) -> bool:
+    info = load_json(_ipc_path(bootstrap_path), default={}) or {}
+    pid = int(info.get("pid") or 0)
+    url = str(info.get("url") or "")
+    if pid and url and is_pid_alive(pid):
+        webbrowser.open(url)
+        return True
+    return False
+
+
+def _show_error_dialog(title: str, body: str) -> None:
+    if sys.platform == "win32":
+        try:
+            ctypes.windll.user32.MessageBoxW(None, body, title, 0x10)
+            return
+        except Exception:
+            pass
+    sys.stderr.write(f"[{title}] {body}\n")
 
 
 class WxMemSyncTrayApp:
@@ -50,10 +76,12 @@ class WxMemSyncTrayApp:
         bootstrap_path: str,
         init_if_empty: bool = False,
         portable_dir: str | None = None,
+        silent: bool = False,
     ):
         self.bootstrap_path = bootstrap_path
         self.init_if_empty = init_if_empty
         self.portable_dir = portable_dir
+        self.silent = silent
         self._last_alert_key = ""
         self._icon: pystray.Icon | None = None
         self.scheduler = SyncScheduler(
@@ -85,6 +113,7 @@ class WxMemSyncTrayApp:
 
     def _open_console(self, _icon=None, _item=None) -> None:
         url = self.console.start()
+        atomic_write_json(_ipc_path(self.bootstrap_path), {"pid": os.getpid(), "url": url})
         webbrowser.open(url)
 
     def _open_vault_dir(self, _icon=None, _item=None) -> None:
@@ -111,14 +140,23 @@ class WxMemSyncTrayApp:
     def _quit(self, icon, _item=None) -> None:
         self.scheduler.stop()
         self.console.stop()
+        try:
+            os.remove(_ipc_path(self.bootstrap_path))
+        except OSError:
+            pass
         icon.stop()
 
     def run(self) -> int:
         mutex = acquire_app_mutex()
         if not mutex:
+            if not self.silent:
+                _try_open_existing_console(self.bootstrap_path)
             return 0
         try:
             cfg = BootstrapConfig.load_or_init(self.bootstrap_path)
+            url = self.console.start()
+            atomic_write_json(_ipc_path(self.bootstrap_path), {"pid": os.getpid(), "url": url})
+
             menu = pystray.Menu(
                 pystray.MenuItem(
                     lambda _i: f"状态: {self.scheduler.snapshot().summary}",
@@ -148,12 +186,16 @@ class WxMemSyncTrayApp:
             def _setup(icon):
                 icon.visible = True
                 self.scheduler.start()
-                if cfg.cloned_detected:
-                    self._open_console()
+                if (not self.silent) or cfg.cloned_detected:
+                    webbrowser.open(url)
 
             self._icon.run(setup=_setup)
             return 0
         finally:
+            try:
+                os.remove(_ipc_path(self.bootstrap_path))
+            except OSError:
+                pass
             release_app_mutex(mutex)
 
 
@@ -165,13 +207,29 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--init", action="store_true")
     ap.add_argument("--portable-dir", default="")
+    ap.add_argument("--silent", action="store_true", help="Do not auto-open browser on launch")
     args = ap.parse_args(argv)
-    app = WxMemSyncTrayApp(
-        bootstrap_path=args.bootstrap,
-        init_if_empty=args.init,
-        portable_dir=args.portable_dir or None,
-    )
-    return app.run()
+    try:
+        app = WxMemSyncTrayApp(
+            bootstrap_path=args.bootstrap,
+            init_if_empty=args.init,
+            portable_dir=args.portable_dir or None,
+            silent=args.silent,
+        )
+        return app.run()
+    except Exception as exc:
+        err_txt = traceback.format_exc()
+        crash_p = os.path.join(os.path.dirname(os.path.abspath(args.bootstrap)), "crash.log")
+        try:
+            with open(crash_p, "w", encoding="utf-8") as f:
+                f.write(err_txt)
+        except OSError:
+            pass
+        _show_error_dialog(
+            "WxMemSync 启动失败",
+            f"启动过程中发生异常：{exc}\n\n详细日志已保存至：{crash_p}",
+        )
+        return 1
 
 
 if __name__ == "__main__":

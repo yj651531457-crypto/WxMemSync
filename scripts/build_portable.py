@@ -194,9 +194,20 @@ def build_portable(repo_root: str, out_dir: str, ffmpeg_src: str = DEFAULT_FFMPE
 
 
 def deploy_portable(src_dir: str, deploy_dir: str, seed_bootstrap: str | None = None) -> str:
-    """Copy portable build to deploy_dir while preserving existing local_bootstrap.json."""
+    """Atomically deploy portable build to deploy_dir without corrupting a running instance."""
+    deploy_abs = os.path.abspath(deploy_dir)
+    parent = os.path.dirname(deploy_abs)
+    os.makedirs(parent, exist_ok=True)
+    new_dir = deploy_abs + ".new"
+    old_dir = deploy_abs + ".old"
+
+    if os.path.exists(new_dir):
+        shutil.rmtree(new_dir)
+    if os.path.exists(old_dir):
+        shutil.rmtree(old_dir, ignore_errors=True)
+
     saved_boot = None
-    deploy_boot = os.path.join(deploy_dir, "local_bootstrap.json")
+    deploy_boot = os.path.join(deploy_abs, "local_bootstrap.json")
     if os.path.isfile(deploy_boot):
         with open(deploy_boot, "rb") as f:
             saved_boot = f.read()
@@ -204,18 +215,36 @@ def deploy_portable(src_dir: str, deploy_dir: str, seed_bootstrap: str | None = 
         with open(seed_bootstrap, "rb") as f:
             saved_boot = f.read()
 
-    if os.path.exists(deploy_dir):
-        shutil.rmtree(deploy_dir)
     shutil.copytree(
         src_dir,
-        deploy_dir,
+        new_dir,
         ignore=shutil.ignore_patterns("local_bootstrap.json", "__pycache__", "*.pyc", "*.pyo"),
     )
     if saved_boot is not None:
-        with open(deploy_boot, "wb") as f:
+        with open(os.path.join(new_dir, "local_bootstrap.json"), "wb") as f:
             f.write(saved_boot)
-    print(f"[+] Deployed portable package to {deploy_dir}")
-    return deploy_dir
+
+    if os.path.exists(deploy_abs):
+        try:
+            os.rename(deploy_abs, old_dir)
+        except OSError as exc:
+            shutil.rmtree(new_dir, ignore_errors=True)
+            raise RuntimeError(
+                f"部署目录 {deploy_abs} 正被运行中的进程占用，请先右键托盘退出后再部署: {exc}"
+            ) from exc
+
+    try:
+        os.rename(new_dir, deploy_abs)
+    except OSError:
+        if os.path.exists(old_dir) and not os.path.exists(deploy_abs):
+            os.rename(old_dir, deploy_abs)
+        raise
+
+    if os.path.exists(old_dir):
+        shutil.rmtree(old_dir, ignore_errors=True)
+
+    print(f"[+] Deployed portable package to {deploy_abs}")
+    return deploy_abs
 
 
 def create_desktop_shortcut(deploy_dir: str, shortcut_name: str = "WxMemSync.lnk") -> str:

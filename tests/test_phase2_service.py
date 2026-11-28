@@ -128,8 +128,14 @@ def test_manual_keys_cold_backup_and_autostart_cmd(tmp_path):
     assert os.path.isfile(os.path.join(bak_dir, "WxMemSync_Portable", "src", "main.py"))
     assert not os.path.exists(os.path.join(bak_dir, "WxMemSync_Portable", "local_bootstrap.json"))
 
-    cmd = build_autostart_command(str(tmp_path / "local_bootstrap.json"), pythonw_exe=r"C:\py\python.exe")
+    cmd = build_autostart_command(
+        str(tmp_path / "local_bootstrap.json"),
+        pythonw_exe=r"C:\py\python.exe",
+        portable_dir=str(port_dir),
+    )
     assert "wxmemsync.service.tray" in cmd
+    assert "--silent" in cmd
+    assert "--portable-dir" in cmd
 
 
 def test_web_console_csrf_rules_orphans_and_scheduler(tmp_path, monkeypatch):
