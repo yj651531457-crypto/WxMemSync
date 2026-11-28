@@ -205,12 +205,13 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       <button class="err" onclick="cleanOrphans()">确认清理孤儿媒体</button>
     </div>
     <div id="orphan_res" style="font-size:13px;margin-bottom:16px;color:var(--muted);">尚未扫描</div>
-    <h3>一键冷备份到移动硬盘</h3>
+    <h3>一键增量冷备份到移动硬盘</h3>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">默认固定同步到目标目录下的 <code>WxMemVault_Backup</code>：首次全量，后续同目录仅增拷新文件，绝不删旧备份。</div>
     <div class="row"><label>移动硬盘目标目录</label>
       <div class="path-grp">
         <input type="text" id="bak_dir" placeholder="点击右侧选择目录，例如 E:\\WxBackup">
         <button class="light" onclick="browseDir('bak_dir','选择移动硬盘冷备份目标目录')">选择目录…</button>
-        <button id="btn_backup" onclick="runBackup()">开始冷备份</button>
+        <button id="btn_backup" onclick="runBackup()">开始增量备份</button>
       </div>
     </div>
     <div class="row"><label>附带便携程序源码</label><input type="checkbox" id="bak_port" checked></div>
@@ -512,12 +513,13 @@ async function cleanOrphans(){
 }
 async function runBackup(){
   const btn=document.getElementById('btn_backup');
-  btn.disabled=true; btn.textContent='正在镜像备份中…';
+  btn.disabled=true; btn.textContent='正在增量备份中…';
   try{
     const r=await api('/api/backup','POST',{target_dir:document.getElementById('bak_dir').value, include_portable:document.getElementById('bak_port').checked});
-    toast('冷备份完成: '+r.backup_dir+' ('+r.files_copied+' 文件)');
+    const mb=((r.total_bytes||0)/1024/1024).toFixed(2);
+    toast(`增量备份完成: ${r.backup_dir}（新增/更新 ${r.files_copied} 个文件 / ${mb} MB，跳过未变 ${r.files_skipped||0} 个）`);
   }catch(e){toast(e.message,true);}
-  finally{ btn.disabled=false; btn.textContent='开始冷备份'; }
+  finally{ btn.disabled=false; btn.textContent='开始增量备份'; }
 }
 async function copyMcpConfig(){
   const txt = document.getElementById('mcp_cfg_box').textContent;

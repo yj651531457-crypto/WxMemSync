@@ -88,9 +88,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("scan-orphans", help="Preview orphan media files")
     sub.add_parser("clean-orphans", help="Delete orphan media files")
 
-    p_bak = sub.add_parser("backup", help="Create cold backup to removable drive")
+    p_bak = sub.add_parser("backup", help="Create or update cold backup on removable drive")
     p_bak.add_argument("target_dir")
     p_bak.add_argument("--portable-dir", default="")
+    p_bak.add_argument("--full", action="store_true", help="Create a full timestamped snapshot instead of incremental backup")
 
     sub.add_parser("web", help="Run standalone local Web console until Ctrl+C")
     p_tray = sub.add_parser("tray", help="Run Windows system tray daemon")
@@ -157,7 +158,18 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "backup":
         cfg = BootstrapConfig.load_or_init(args.bootstrap)
-        print(json.dumps(create_cold_backup(cfg.sync_root, args.target_dir, args.portable_dir or None), ensure_ascii=False, indent=2))
+        print(
+            json.dumps(
+                create_cold_backup(
+                    cfg.sync_root,
+                    args.target_dir,
+                    args.portable_dir or None,
+                    full_snapshot=args.full,
+                ),
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
         return 0
     if args.cmd == "web":
         c = LocalWebConsole(args.bootstrap)

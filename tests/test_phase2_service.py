@@ -122,11 +122,35 @@ def test_manual_keys_cold_backup_and_autostart_cmd(tmp_path):
     bak_target = tmp_path / "usb"
     res = create_cold_backup(str(sync), str(bak_target), portable_dir=str(port_dir))
     bak_dir = res["backup_dir"]
+    assert res["mode"] == "incremental"
+    assert res["files_skipped"] == 0
+    assert os.path.basename(bak_dir) == "WxMemVault_Backup"
+    assert os.path.isfile(os.path.join(bak_dir, "backup_manifest.json"))
     assert os.path.isfile(os.path.join(bak_dir, "WxMemVault", "_wechat_events", "devices", "PC-A", "2026-11", "seg_1_001.jsonl"))
     assert os.path.isfile(os.path.join(bak_dir, "WxMemVault", "微信聊天", "_media", "image", "abc.png"))
     assert not os.path.exists(os.path.join(bak_dir, "WxMemVault", "微信聊天", "私聊"))
     assert os.path.isfile(os.path.join(bak_dir, "WxMemSync_Portable", "src", "main.py"))
     assert not os.path.exists(os.path.join(bak_dir, "WxMemSync_Portable", "local_bootstrap.json"))
+
+    # Second run after adding 1 segment + 1 image copies ONLY the 2 new files and skips unchanged ones
+    (sync / "_wechat_events" / "devices" / "PC-A" / "2026-11" / "seg_1_002.jsonl").write_text('{"id":2}\n', encoding="utf-8")
+    (sync / "微信聊天" / "_media" / "image" / "def.png").write_bytes(b"newpng")
+    res2 = create_cold_backup(str(sync), str(bak_target), portable_dir=str(port_dir))
+    assert res2["backup_dir"] == bak_dir
+    assert res2["mode"] == "incremental"
+    assert res2["files_copied"] == 2
+    assert res2["files_skipped"] >= 4
+    assert os.path.isfile(os.path.join(bak_dir, "WxMemVault", "_wechat_events", "devices", "PC-A", "2026-11", "seg_1_001.jsonl"))
+    assert os.path.isfile(os.path.join(bak_dir, "WxMemVault", "_wechat_events", "devices", "PC-A", "2026-11", "seg_1_002.jsonl"))
+    assert os.path.isfile(os.path.join(bak_dir, "WxMemVault", "微信聊天", "_media", "image", "def.png"))
+    manifest = json.loads(open(os.path.join(bak_dir, "backup_manifest.json"), encoding="utf-8").read())
+    assert manifest["mode"] == "incremental"
+    assert manifest["files_copied"] == 2
+
+    # Selecting WxMemVault_Backup directly does not nest WxMemVault_Backup/WxMemVault_Backup
+    res3 = create_cold_backup(str(sync), bak_dir, portable_dir=str(port_dir))
+    assert res3["backup_dir"] == bak_dir
+    assert res3["files_copied"] == 0
 
     cmd = build_autostart_command(
         str(tmp_path / "local_bootstrap.json"),
