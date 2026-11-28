@@ -174,14 +174,21 @@ def test_web_console_csrf_rules_orphans_and_scheduler(tmp_path, monkeypatch):
             owner,
         )
 
-    # Mock find_account to avoid touching host WeChat during isolated scheduler test
+    # Mock find_account & find_weixin_processes to verify offline/online summary text
     monkeypatch.setattr("wxmemsync.wx4.paths.find_account", lambda wxid=None: None)
     monkeypatch.setattr("wxmemsync.core.pipeline.wx4_paths.find_account", lambda wxid=None: None)
+    monkeypatch.setattr("wxmemsync.service.scheduler.wx4_key.find_weixin_processes", lambda: [])
 
     sched = SyncScheduler(str(boot))
     snap = sched.run_once_blocking()
     assert snap.color == "green"
+    assert "微信未运行" in snap.summary
     assert snap.syncing is False
+
+    monkeypatch.setattr("wxmemsync.service.scheduler.wx4_key.find_weixin_processes", lambda: [{"pid": 1234}])
+    snap_on = sched.run_once_blocking()
+    assert snap_on.color == "green"
+    assert "微信未运行" not in snap_on.summary
 
     # Test tray icon generation for all 4 colors
     for c in ("green", "blue", "yellow", "red"):

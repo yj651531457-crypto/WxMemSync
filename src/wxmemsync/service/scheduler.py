@@ -11,6 +11,7 @@ import time
 
 from wxmemsync.core.config import BootstrapConfig, VaultMeta
 from wxmemsync.core.pipeline import SyncEngine, SyncResult
+from wxmemsync.wx4 import key as wx4_key
 from wxmemsync.wx4 import paths as wx4_paths
 
 from .secrets import LocalSecrets
@@ -99,6 +100,7 @@ class SyncScheduler:
         res: SyncResult,
         st: SyncthingStatus,
         cloned_detected: bool,
+        weixin_online: bool = True,
     ) -> tuple[str, str]:
         if res.key_refresh_needed or res.status == "key_needed":
             return "red", "需要刷新微信密钥（请点击托盘刷新或手动导入）"
@@ -114,6 +116,8 @@ class SyncScheduler:
             return "yellow", "检测到迁移至新电脑，请确认目录配置"
         if not res.ok:
             return "yellow", res.message or "降级运行"
+        if not weixin_online:
+            return "green", f"同步正常 · 微信未运行（{res.elapsed_sec:.1f}s）"
         return "green", f"同步正常（{res.elapsed_sec:.1f}s）"
 
     def run_once_blocking(self) -> ServiceSnapshot:
@@ -142,7 +146,13 @@ class SyncScheduler:
                 acc = None
             owner_wxid = meta.owner_wxid if meta else (acc or {}).get("wxid", "")
             st = self._check_syncthing(cfg, owner_wxid)
-            color, summary = self._evaluate_color(res, st, cfg.cloned_detected)
+            try:
+                wx_online = bool(wx4_key.find_weixin_processes())
+            except Exception:
+                wx_online = False
+            color, summary = self._evaluate_color(
+                res, st, cfg.cloned_detected, weixin_online=wx_online
+            )
 
             snap = ServiceSnapshot(
                 color=color,
