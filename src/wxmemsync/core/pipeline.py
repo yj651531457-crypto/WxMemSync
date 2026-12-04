@@ -25,6 +25,7 @@ from .extractor import Wx4IncrementalExtractor
 from .media_mgr import MediaManager, load_img_key
 from .renderer import MarkdownRenderer
 from .utils import FileLock, atomic_write_json, load_json, setup_logger
+from .voice_asr import VoiceTranscriber
 
 
 @dataclass
@@ -50,7 +51,7 @@ class SyncEngine:
         bootstrap_path: str,
         init_if_empty: bool = False,
         wxid_override: str = "",
-        include_media_dbs: bool = False,
+        include_media_dbs: bool = True,
     ):
         self.bootstrap_path = bootstrap_path
         self.init_if_empty = init_if_empty
@@ -198,6 +199,14 @@ class SyncEngine:
                 m_res = media_mgr.process_dirty_months(dirty_months)
                 dirty_months |= m_res["backfill_dirty_months"]
 
+                v_res = VoiceTranscriber(
+                    decrypt_dir=decrypt_dir,
+                    media_root=cfg.media_root(),
+                    db=db,
+                    logger=logger,
+                ).process_pending(limit=20)
+                dirty_months |= v_res["dirty_months"]
+
                 # Step 8: Incremental monthly READONLY Markdown render
                 renderer = MarkdownRenderer(db, cfg.md_output_root, readonly=cfg.readonly_md)
                 r_res = renderer.render(dirty_months)
@@ -249,7 +258,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--init", action="store_true", help="Initialize vault_meta and dirs if empty")
     ap.add_argument("--wxid", default="", help="Override owner wxid")
-    ap.add_argument("--include-media-dbs", action="store_true", help="Also decrypt media_*.db")
+    ap.add_argument("--no-media-dbs", action="store_true", help="Skip decrypting media_*.db")
     ap.add_argument("--scan-orphans", action="store_true", help="Scan orphan media files")
     ap.add_argument("--clean-orphans", action="store_true", help="Delete orphan media files")
     args = ap.parse_args(argv)
@@ -275,7 +284,7 @@ def main(argv: list[str] | None = None) -> int:
         bootstrap_path=args.bootstrap,
         init_if_empty=args.init,
         wxid_override=args.wxid,
-        include_media_dbs=args.include_media_dbs,
+        include_media_dbs=not args.no_media_dbs,
     )
     res = engine.run_cycle()
     print(

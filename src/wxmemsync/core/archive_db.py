@@ -497,14 +497,16 @@ class ArchiveDB:
         ).fetchall()
         return [dict(r) for r in rows]
 
-    def get_primary_media_candidates(self, dirty_months: set[tuple[str, str]]) -> list[dict]:
-        """Fetch primary-tier image/video messages for specified (session, month) pairs."""
+    def get_primary_media_candidates(
+        self, dirty_months: set[tuple[str, str]], include_all_tiers: bool = False
+    ) -> list[dict]:
+        """Fetch primary-tier (or all-tier) image/video messages for specified (session, month) pairs."""
         if not dirty_months:
             return []
         out: list[dict] = []
         for swxid, mk in sorted(dirty_months):
             sess = self.get_session(swxid)
-            if not sess or sess["tier"] != "primary":
+            if not sess or (not include_all_tiers and sess["tier"] != "primary"):
                 continue
             rows = self.conn.execute(
                 "SELECT id, session_wxid, msg_uid, create_time, msg_type, media_md5s "
